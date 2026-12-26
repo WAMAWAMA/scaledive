@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./docs/assets/scaledive.png" alt="scaledive — on-demand desktop control for Codex" width="100%">
+  <img src="./docs/assets/scaledive-banner.png" alt="scaledive — on-demand desktop control for Codex" width="100%">
 </p>
 
 <p align="center">
@@ -16,10 +16,8 @@
 <p align="center"><sub>100× is a design goal. Actual quota savings have not been measured.</sub></p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/word-en.png">
-    <img src="./docs/assets/word-en.gif" alt="Codex sends one request. Skydive opens Word, creates and saves a document, then returns a short local receipt." width="100%">
-  </picture>
+  <img src="./docs/assets/word-en.gif" alt="Codex sends one request. Skydive opens Word, creates and saves a document, then returns a short local receipt." width="100%"><br>
+  <sub><a href="./docs/assets/word-en.gif?raw=true">▶ Open Word demo GIF · 11 s</a> · <a href="./docs/assets/word-en.png">Still image</a></sub>
 </p>
 
 **One real Word run took 26 seconds** from submission to receipt. Skydive reported saving a `.docx`. The animation above is an accelerated illustration with sample content. Codex did not open the document to verify it.
@@ -31,10 +29,8 @@ Imagine writing a report. Codex can draft the text and review the result in chat
 **scaledive** gives Codex a second way to control Windows alongside its built-in Computer Use. This local plugin hands that step to Skydive and waits for a small text file instead of watching a live screen feed.
 
 <p align="center">
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/workflow-en.png">
-  <img src="./docs/assets/workflow-en.gif" alt="Example workflow. Codex drafts, Skydive saves in Word, and Codex resumes when the receipt arrives. Skydive is only needed in the middle." width="100%">
-</picture>
+  <img src="./docs/assets/workflow-en.gif" alt="Example workflow. Codex drafts, Skydive saves in Word, and Codex resumes when the receipt arrives. Skydive is only needed in the middle." width="100%"><br>
+  <sub><a href="./docs/assets/workflow-en.gif?raw=true">▶ Open workflow GIF · 7.5 s</a> · <a href="./docs/assets/workflow-en.png">Still image</a></sub>
 </p>
 
 This timeline illustrates the handoff. The plugin doesn’t automatically close a running Skydive session. Desktop tasks can still share your screen and use quota.

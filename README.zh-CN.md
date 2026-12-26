@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./docs/assets/scaledive.png" alt="scaledive 让 Codex 按需调用 Skydive 操作桌面" width="100%">
+  <img src="./docs/assets/scaledive-banner.png" alt="scaledive 让 Codex 按需调用 Skydive 操作桌面" width="100%">
 </p>
 
 <p align="center">
@@ -16,10 +16,8 @@
 <p align="center"><sub>100 倍是设计目标，实际能省多少额度还没有测量。</sub></p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/word-zh.png">
-    <img src="./docs/assets/word-zh.gif" alt="Codex 派单，Skydive 打开微软 Word、制作并保存文档，最后把回执写回原对话。" width="100%">
-  </picture>
+  <img src="./docs/assets/word-zh.gif" alt="Codex 派单，Skydive 打开微软 Word、制作并保存文档，最后把回执写回原对话。" width="100%"><br>
+  <sub><a href="./docs/assets/word-zh.gif?raw=true">▶ 打开 Word 演示 GIF · 11 秒</a> · <a href="./docs/assets/word-zh.png">查看静态图</a></sub>
 </p>
 
 **一次 Word 实测，从提交到收到回执用了 26 秒。** Skydive 回报已保存 `.docx` 文件。上图用示例内容加速演示这次流程，Codex 没有另行打开文档验收。
@@ -31,10 +29,8 @@
 有了 **scaledive**，除了原生 Computer Use，你还可以在 Codex 里直接调用 Skydive 操作 Windows。插件把任务交给 Skydive，然后等一份很小的文本回执。这样，写稿和讨论期间就不需要让 Skydive 一直盯着屏幕。
 
 <p align="center">
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/workflow-zh.png">
-  <img src="./docs/assets/workflow-zh.gif" alt="示意时间轴。Codex 写稿，Skydive 在 Word 里保存，Codex 收到回执后接着处理。" width="100%">
-</picture>
+  <img src="./docs/assets/workflow-zh.gif" alt="示意时间轴。Codex 写稿，Skydive 在 Word 里保存，Codex 收到回执后接着处理。" width="100%"><br>
+  <sub><a href="./docs/assets/workflow-zh.gif?raw=true">▶ 打开流程 GIF · 7.5 秒</a> · <a href="./docs/assets/workflow-zh.png">查看静态图</a></sub>
 </p>
 
 图中展示的是任务分工。插件不会自动关闭正在运行的 Skydive 会话，执行桌面任务仍可能共享屏幕、消耗额度。
