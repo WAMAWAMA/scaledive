@@ -1,0 +1,321 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {spawnSync} from 'node:child_process'
+import {Bridge,instruction,parseReceipt,pack} from '../plugins/scaledive/bridge.mjs'
+function setup(t){
+  const dir=fs.mkdtempSync(join(tmpdir(),'scaledive-'))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  const adapter={info:()=>null,launch(job,notify){this.job=job;this.notify=notify;return ()=>{this.closed=true}},end(){this.ended=true}}
+  return {b:new Bridge(dir,adapter),adapter,dir}
+}
+test('adapts target, limits and acceptance criteria',()=>{
+  const text=instruction({goal:'检查另存为菜单',scope:'只用画图',accept:'列出可选格式'},'123')
+  assert.match(text,/只用画图.*列出可选格式/)
+  assert.doesNotMatch(text,/计算器|17×23/)
+})
+test('reject unsafe input and invalid ids',t=>{
+  const {b}=setup(t)
+  for(const goal of ['','a\nb','Bearer abc123','abc https://example.test/?key=abcd','x'.repeat(1201)])
+    assert.throws(()=>b.start({goal}))
+  assert.throws(()=>b.read('../other'))
+  assert.throws(()=>b.start({goal:'a',mode:'invalid'}))
+  assert.throws(()=>b.start({goal:'a',timeout:6000}))
+})
+test('ignore premature receipt and release lock on completion',async t=>{
+  const {b,adapter,dir}=setup(t)
+  const {id}=b.start({goal:'查看本地窗口',channel:'window'})
+  assert.throws(()=>new Bridge(dir,adapter).start({goal:'第二个任务'}))
+  adapter.notify('receipt','OK|过早|忽略')
+  assert.equal(b.read(id).status,'waiting')
+  const done=b.wait(id,1)
+  adapter.notify('sent')
+  adapter.notify('receipt','OK|读取标题|画图')
+  const data=await done
+  assert.equal(data.status,'reported')
+  assert.equal(data.verified,false)
+  assert.ok(data.sentAt && adapter.closed)
+  assert.doesNotMatch(fs.readFileSync(data.file,'utf8'),/查看本地窗口/)
+  assert.ok(fs.statSync(data.file).size<=2048)
+  assert.equal(new Bridge(dir,adapter).read(id).result,'画图')
+})
+test('bounded and redacted receipts',()=>{
+  assert.equal(parseReceipt('STOP｜打开窗口｜要求登录').status,'blocked')
+  assert.throws(()=>parseReceipt('OK|xx|'))
+  assert.doesNotMatch(parseReceipt('OK|读网页|token=abc123').result,/abc123/)
+  assert.ok(Buffer.byteLength(pack({steps:'测'.repeat(1400),result:'文'.repeat(2000)}))<=2048)
+})
+for (const state of ['cancelled','timeout','window_closed','launch_failed','dispatch_failed','invalid_receipt']){
+  test(state+' stays terminal',t=>{
+    const {b,adapter}=setup(t)
+    const {id}=b.start({goal:'浏览菜单',channel:'window'})
+    if(state==='cancelled')b.cancel(id)
+    else if(state==='invalid_receipt'){adapter.notify('sent');adapter.notify('receipt','bad')}
+    else adapter.notify(state,13)
+    adapter.notify('sent')
+    adapter.notify('receipt','OK|late|late')
+    assert.equal(b.read(id).status,state)
+    assert.equal(b.active,null)
+    b.end()
+    assert.ok(adapter.ended)
+  })
+}
+test('scaledive marketplace, package, skill and server use the same identity',()=>{
+ const pkg=new URL('../plugins/scaledive/',import.meta.url)
+ const read=path=>fs.readFileSync(new URL(path,pkg),'utf8')
+ const market=JSON.parse(read('../../.agents/plugins/marketplace.json'))
+ const manifest=JSON.parse(read('.codex-plugin/plugin.json'))
+ assert.equal(market.name,'scaledive-local')
+ assert.equal(market.plugins[0].name,'scaledive')
+ assert.equal(market.plugins[0].source.path,'./plugins/scaledive')
+ assert.equal(manifest.name,'scaledive')
+ assert.equal(manifest.license,'0BSD')
+ assert.equal(read('LICENSE'),read('../../LICENSE'))
+ assert.match(read('skills/scaledive/SKILL.md'),/^license: 0BSD\r?$/m)
+ assert.equal(manifest.interface.displayName,'scaledive')
+ for(const key of ['logo','composerIcon'])assert.ok(fs.existsSync(new URL(manifest.interface[key],pkg)))
+ assert.match(read('skills/scaledive/SKILL.md'),/^name: scaledive\r?$/m)
+ const servers=JSON.parse(read(manifest.mcpServers)).mcpServers
+ assert.deepEqual(Object.keys(servers),['scaledive'])
+ assert.equal(servers.scaledive.tools.skydive_start.approval_mode,'prompt')
+})
+test('MCP discovery, validation, cleanup',()=>{
+ const calls=[['initialize',{protocolVersion:'2025-11-25'}],['tools/list'],['tools/call',{name:'skydive_start',arguments:{goal:''}}],['ping']]
+ const input=calls.map(([method,params],id)=>JSON.stringify({id,method,params,jsonrpc:'2.0'})).join('\n')+'\n'
+ const p=spawnSync(process.execPath,['plugins/scaledive/server.mjs'],{input,encoding:'utf8'})
+ assert.equal(p.status,0,p.stderr)
+ const out=p.stdout.trim().split('\n').map(s=>JSON.parse(s)).sort((a,b)=>a.id-b.id)
+ assert.equal(out[0].result.serverInfo.name,'scaledive')
+ assert.equal(out[1].result.tools.length,7)
+ assert.equal(out[2].result.isError,true)
+ assert.deepEqual(out[3].result,{})
+})
+
+import {threadFolder} from '../plugins/scaledive/file-return.mjs'
+test('file only completes after matching marker and stable contents',async t=>{
+ const {b,adapter,dir}=setup(t)
+ const {id}=b.start({goal:'核实菜单项目',channel:'file'})
+ t.after(()=>b.end())
+ const path=join(dir,'SD-'+id+'.txt')
+ assert.ok(adapter.job.text.includes(path))
+ assert.equal(adapter.job.direct,true)
+ adapter.notify('sent')
+ adapter.notify('receipt','OK|不应|接受')
+ fs.writeFileSync(path,'OK|查看菜单|可用\r\nEND wrong')
+ assert.equal((await b.wait(id,1)).status,'waiting')
+ fs.writeFileSync(path,'\ufeffOK|查看菜单|已启用\r\nEND '+id+'\r\n')
+ const rec=await b.wait(id,3)
+ assert.equal(rec.result,'已启用')
+ assert.equal(rec.source,'task_file')
+ assert.equal(fs.existsSync(path),true)
+ assert.ok(fs.statSync(rec.file).size<2048)
+})
+test('matching Codex return consumed once',async t=>{
+ const {b,adapter}=setup(t)
+ const {returnId,marker}=b.prepare()
+ assert.throws(()=>b.start({goal:'test',returnId:'000000000000'}))
+ const {id}=b.start({goal:'检查',returnId})
+ assert.ok(adapter.job.text.includes(marker))
+ const line='[SD-'+id+'] OK|查验|完成'
+ assert.throws(()=>b.receive(line))
+ adapter.notify('sent')
+ assert.equal((await b.wait(id,1,true)).delivery,'sent')
+ assert.throws(()=>b.receive('[SD-invalid] OK|读|错'))
+ assert.equal(b.receive(line).source,'codex_message')
+ assert.throws(()=>b.receive(line))
+ assert.throws(()=>b.start({goal:'检查',returnId}))
+})
+test('resolve exact thread below date directories only',t=>{
+ const {dir}=setup(t)
+ const id='018cc251-f400-7000-8000-000000000001'
+ const path=join(dir,'visualizations','2024','01','01',id)
+ fs.mkdirSync(path,{recursive:true})
+ assert.equal(threadFolder(id,dir),path)
+ assert.throws(()=>threadFolder('../bad',dir))
+})
+
+test('disconnect clears pending task but keeps resident authorization',t=>{
+  const {b,adapter}=setup(t)
+  const {id}=b.start({goal:'核对列表'})
+  b.disconnect()
+  assert.equal(b.read(id).status,'cancelled')
+  assert.equal(adapter.ended,undefined)
+  b.end()
+  assert.equal(adapter.ended,true)
+})
+
+test('explicit verbatim sends the original words exactly, without identifiers or return instructions',async t=>{
+ const {b,adapter}=setup(t)
+ const goal='  帮我整理艾吉体系25和26号的报告，用skydive  '
+ const {id}=b.start({goal,channel:'verbatim'})
+ assert.equal(adapter.job.text,goal)
+ assert.ok(adapter.job.direct)
+ const awaited=b.wait(id,1)
+ adapter.notify('sent')
+ const rec=await awaited
+ assert.equal(rec.status,'submitted')
+ assert.equal(rec.channel,'verbatim')
+ assert.equal(rec.verified,false)
+ assert.doesNotMatch(fs.readFileSync(rec.file,'utf8'),/艾吉/)
+ assert.throws(()=>b.start({goal,scope:'新增限制'}))
+})
+
+test('default preserves every character, adds just one sentence and waits for the matching file',async t=>{
+  const {b,adapter,dir}=setup(t)
+  t.after(()=>b.end())
+  const goal='  计算 37×19！  '
+  const {id,receiptFile}=b.start({goal})
+  assert.equal(receiptFile,join(dir,'SD-'+id+'.txt'))
+  assert.equal(adapter.job.text,goal+' 执行完或遇阻后，请将简短日志写入「'+receiptFile+'」，首行写“OK|关键操作|结果”或“STOP|已做操作|阻碍”，末行单独写“END”。')
+  adapter.notify('sent')
+  fs.writeFileSync(join(dir,'SD-000000000000.txt'),'OK|wrong|wrong\nEND')
+  fs.writeFileSync(receiptFile,'OK|算乘法|70')
+  assert.equal((await b.wait(id,1)).status,'waiting')
+  fs.appendFileSync(receiptFile,'3\r\nEND\r\n')
+  const rec=await b.wait(id,3)
+  assert.equal(rec.status,'reported')
+  assert.equal(rec.result,'703')
+  assert.equal(rec.source,'task_file')
+  assert.equal(rec.verified,false)
+  assert.equal(fs.readFileSync(receiptFile,'utf8'),'OK|算乘法|703\r\nEND\r\n')
+})
+test('blocked report is not a successful task',async t=>{
+  const {b,adapter}=setup(t)
+  t.after(()=>b.end())
+  const {id,receiptFile}=b.start({goal:'任务'})
+  adapter.notify('sent')
+  fs.writeFileSync(receiptFile,'\ufeffSTOP｜已打开｜权限不足\r\nEND','utf16le')
+  const rec=await b.wait(id,2)
+  assert.equal(rec.status,'blocked')
+  assert.equal(rec.result,'权限不足')
+})
+test('missing log times out without using another file or calling the desktop again',async t=>{
+  const {b,adapter,dir}=setup(t)
+  t.mock.timers.enable({apis:['setTimeout','setInterval']})
+  const {id}=b.start({goal:'测试',timeout:30})
+  adapter.notify('sent')
+  fs.writeFileSync(join(dir,'unrelated.txt'),'OK|a|b\nEND')
+  t.mock.timers.tick(30001)
+  assert.equal(b.read(id).status,'timeout')
+  assert.equal(b.active,null)
+  assert.ok(adapter.closed)
+})
+test('thread path is resolved without directory enumeration',t=>{
+  const {dir}=setup(t)
+  t.mock.method(fs,'readdirSync',()=>{throw Error('unexpected directory scan')})
+  const id='018cc251-f400-7000-8000-000000000001'
+  const path=join(dir,'visualizations','2024','01','01',id)
+  fs.mkdirSync(path,{recursive:true})
+  assert.equal(threadFolder(id,dir),path)
+  assert.equal(fs.readdirSync.mock.callCount(),0)
+})
+import {withFocus,guardedDispatch} from '../plugins/scaledive/windows.mjs'
+test('held keys before editing and missing editor both recover without duplicate delivery',async()=>{
+ let checks=[25,0,0,0,0],codes=[12,0],events=[]
+ const r=await guardedDispatch(()=>checks.shift(),()=>1,()=>codes.shift(),()=>true,(k,v)=>{if(k==='retry')events.push(v.code)},async()=>{})
+ assert.equal(r,0)
+ assert.deepEqual(events,[25,12])
+ assert.equal(codes.length,0)
+})
+test('quota, confirmation, retry buttons and busy app block input before or after focus',async()=>{
+ for(const code of [20,31,32,33,18])for(const checks of [[code],[0,code]]){
+  assert.equal(await guardedDispatch(()=>checks.shift(),()=>1,()=>assert.fail(),()=>true,()=>{},async()=>{}),code)
+ }
+})
+test('only a missing editor requests a fresh composer on next acquisition',async()=>{
+ const actions=[],codes=[12,13,0]
+ assert.equal(await guardedDispatch(()=>0,action=>{actions.push(action);return 1},()=>codes.shift(),()=>true,()=>{},async()=>{}),0)
+ assert.deepEqual(actions,[undefined,'reopen',undefined])
+})
+test('a successful or uncertain send, draft failure and held key after typing never auto-resubmit',async()=>{
+ for(const code of [0,14,15,16,18,20,23,24,25,26]){
+  let calls=0
+  assert.equal(await guardedDispatch(()=>0,()=>1,()=>{calls++;return code},()=>true,()=>{},async()=>{}),code)
+  assert.equal(calls,1)
+ }
+})
+test('preflight has a bounded retry budget and cancellation wins',async()=>{
+ let checks=0,open=true
+ assert.equal(await guardedDispatch(()=>{checks++;return 25},()=>1,()=>assert.fail(),()=>true,()=>{},async()=>{}),25)
+ assert.equal(checks,3)
+ assert.equal(await guardedDispatch(()=>25,()=>1,()=>assert.fail(),()=>open,()=>{},async()=>{open=false}),11)
+})
+test('a prompt wakes the caller without losing the task, while only the log can report completion',async t=>{
+ const {b,adapter}=setup(t)
+ const {id}=b.start({goal:'测试'})
+ adapter.notify('sent')
+ const pending=b.wait(id,3)
+ adapter.notify('prompt',31)
+ const alert=await pending
+ assert.equal(alert.prompt.code,31)
+ assert.equal(alert.status,'waiting')
+ adapter.notify('prompt',0)
+ assert.equal(b.read(id).prompt,undefined)
+ adapter.notify('prompt',32)
+ adapter.notify('file','OK|写入|完成')
+ assert.equal(b.read(id).prompt,undefined)
+ assert.equal(b.read(id).status,'reported')
+})
+test('focus retries only before submit, never on unclear or failed delivery',async()=>{
+ for(const delivery of [0,12,13,14,15,16,18,20]){
+  let submissions=0
+  const events=[],codes=[13,4]
+  const result=await withFocus(()=>codes.shift(),()=>{submissions++;return delivery},()=>true,(key,v)=>events.push(v))
+  assert.equal(result,delivery)
+  assert.equal(submissions,1)
+  assert.deepEqual(events,[{attempt:1,method:'unavailable'},{attempt:2,method:'shortcut'}])
+ }
+})
+test('no focus or cancellation cannot dispatch input',async()=>{
+ let count=0
+ const unexpected=()=>assert.fail('unexpected submit')
+ assert.equal(await withFocus(()=>{count++;return 13},unexpected,()=>true,()=>{}),13)
+ assert.equal(count,2)
+ let open=true
+ assert.equal(await withFocus(()=>{open=false;return 1},unexpected,()=>open,()=>{}),11)
+ assert.equal(await withFocus(()=>18,unexpected,()=>true,()=>{}),18)
+})
+test('resume reuses the exact file and text only for a known pre-enter failure',t=>{
+ const {b,adapter}=setup(t)
+ const goal='来一个做ppt的测试'
+ const {id}=b.start({goal})
+ const text=adapter.job.text
+ adapter.notify('dispatch_failed',15)
+ const rec=b.start({goal,resumeId:id})
+ assert.equal(rec.id,id)
+ assert.ok(adapter.job.resume)
+ assert.equal(adapter.job.text,text)
+ adapter.notify('dispatch_failed',23)
+ assert.throws(()=>b.start({goal,resumeId:id}))
+})
+test('an unavailable foreground during recovery preserves the same draft and deadline',t=>{
+ const {b,adapter}=setup(t)
+ const goal='来一个做ppt的测试'
+ const {id}=b.start({goal})
+ adapter.notify('dispatch_failed',15)
+ const original=b.read(id)
+ assert.throws(()=>b.start({goal:'其他内容',resumeId:id}))
+ b.start({goal,resumeId:id})
+ adapter.notify('focus',{attempt:2,method:'unavailable'})
+ adapter.notify('dispatch_failed',13)
+ assert.equal(b.read(id).draftSince,original.draftSince)
+ assert.throws(()=>b.start({goal:'其他内容',resumeId:id}))
+ b.start({goal,resumeId:id})
+ adapter.notify('focus',{attempt:1,method:'ready'})
+ adapter.notify('dispatch_failed',13)
+ assert.throws(()=>b.start({goal,resumeId:id}))
+})
+test('never resume an uncertain delivery or a completed task',t=>{
+ const {b,adapter}=setup(t)
+ for(const code of [16,20,14,24]){
+  const {id}=b.start({goal:'测试'})
+  adapter.notify('dispatch_failed',code)
+  assert.throws(()=>b.start({goal:'测试',resumeId:id}))
+ }
+ const {id}=b.start({goal:'测试'})
+ adapter.notify('sent')
+ adapter.notify('timeout')
+ assert.throws(()=>b.start({goal:'测试',resumeId:id}))
+})

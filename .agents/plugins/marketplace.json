@@ -1,0 +1,10 @@
+{
+  "name": "scaledive-local",
+  "interface": { "displayName": "scaledive 本地插件" },
+  "plugins": [{
+    "name": "scaledive",
+    "source": { "source": "local", "path": "./plugins/scaledive" },
+    "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+    "category": "Productivity"
+  }]
+}

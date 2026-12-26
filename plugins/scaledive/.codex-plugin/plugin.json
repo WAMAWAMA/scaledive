@@ -1,0 +1,17 @@
+{
+  "name": "scaledive",
+  "version": "0.6.3",
+  "license": "0BSD",
+  "description": "保留任务原话，只追加一句日志要求，等待本次对话的回执。",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "scaledive",
+    "shortDescription": "原话派单，自动等候本次任务日志",
+    "logo": "./assets/scaledive.png",
+    "composerIcon": "./assets/scaledive.png",
+    "brandColor": "#285AE6",
+    "category": "Productivity",
+    "defaultPrompt": ["用 Skydive 完成指定的桌面操作，并核对简短回执。"]
+  }
+}

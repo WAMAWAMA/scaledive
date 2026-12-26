@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "scaledive": {
+      "command": "node",
+      "args": ["./server.mjs"],
+      "cwd": ".",
+      "tools": { "skydive_start": { "approval_mode": "prompt" } }
+    }
+  }
+}
