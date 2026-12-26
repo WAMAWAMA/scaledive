@@ -6,6 +6,8 @@ description: 用户要用 Skydive 操作 Windows 时，原话派单，自动等�
 
 # 默认只读本次任务日志
 
+skydive_status 返回 retry 时先看 prompt.issue。input_not_detected 表示 Skydive 未检测到键盘或鼠标输入，stopAvailable 只表示识别到匹配的停止按钮，不能证明当前任务归属。若用户已处理提示，可用 skydive_status 的 waitForClear 参数只读等待最多 45 秒，避免反复手动检查。不要把重试提示误报成 Windows 授权，也不要把提示消失当作任务完成。已发出的任务继续等原编号。
+
 插件自动处理提交前的按键占用、焦点和编辑框问题。若返回 prompt 或 code 31（额度提示）、32（继续）、33（重试），立即告知用户并等待本人在 Skydive 处理，禁止自动点确认、替用户同意额外用量或重新派单。waiting 时继续等待同一编号的日志。提示可能来自界面文字，只是提醒，不能作为完成依据。关闭提示后仍由原任务回执决定结果。
 
 1. 把用户原话逐字作为 skydive_start 的 goal。不要改写、预先调查、加步骤、加路径、填 scope 或 accept，也不要自行拼接回执要求。插件默认使用 file 模式，只在原话末尾增加一句写日志的要求。

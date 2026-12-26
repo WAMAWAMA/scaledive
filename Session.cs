@@ -89,7 +89,7 @@ internal static class Session {
             }
         }
     }
-    public static int Host() {
+    public static int Host(string stalled=null) {
         bool created;
         using(var singleton=new Mutex(true,gate,out created)){
             if(!created)return 22;
@@ -97,7 +97,7 @@ internal static class Session {
             using(var pipe=Pipe(key)) {
                 var connect=pipe.BeginWaitForConnection(null,null);
                 var info=new ProcessStartInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Dispatch.exe"),
-                     key+" "+Process.GetCurrentProcess().Id){UseShellExecute=true,Verb="runas",WindowStyle=ProcessWindowStyle.Hidden};
+                     key+" "+Process.GetCurrentProcess().Id+(stalled==null?"":" "+stalled)){UseShellExecute=true,Verb="runas",WindowStyle=ProcessWindowStyle.Hidden};
                 using(var child=Process.Start(info)){
                     if(!connect.AsyncWaitHandle.WaitOne(7000))return 19;
                     pipe.EndWaitForConnection(connect);
@@ -108,6 +108,12 @@ internal static class Session {
                     using(var tray=new NotifyIcon())
                     using(var menu=new ContextMenu())
                     using(var watch=new System.Windows.Forms.Timer()){
+                        if(stalled!=null){
+                            int recovery;
+                            if(!int.TryParse(reader.ReadLine(),out recovery))return 19;
+                            Console.WriteLine("stop-stalled "+recovery);
+                            Console.Out.Flush();
+                        }
                         if(reader.ReadLine()!="ready")return 19;
                         tray.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
                         tray.Text="scaledive · 已授权，右键退出";

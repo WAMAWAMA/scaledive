@@ -31,6 +31,40 @@ function focus(action){
   })
 }
 const methods=['ready','visible_window','application','activated_window','shortcut']
+export function promptInfo(signal){
+  if(signal===35 || signal===36)return {
+    code:33,issue:'input_not_detected',stopAvailable:signal===36,
+    reason:signal===36?'Skydive 未检测到键盘或鼠标输入，仍有停止按钮。请核对旧任务，避免重复执行。':
+      'Skydive 未检测到键盘或鼠标输入，未识别到唯一的停止按钮。'
+  }
+  if([31,32,33].includes(signal))return {code:signal}
+}
+export function describeProbe(signal){
+  const prompt=promptInfo(signal)
+  const interfaceState=({0:'no_prompt_detected',20:'busy',31:'usage_prompt',32:'continue',33:'retry',34:'unreadable'})[prompt?.code??signal]??'unknown'
+  return prompt?{interfaceState,prompt:{...prompt,action:'await_user'}}:{interfaceState}
+}
+// Read only. After an observed blockage require two clear probes before returning ready.
+export async function waitForClear(probe,seconds,sleep=delay){
+  if(!Number.isInteger(seconds)||seconds<0||seconds>45)throw Error('等待秒数应在 0–45 之间')
+  const until=Date.now()+seconds*1000
+  let state=await probe()
+  if(!seconds || !['retry','busy'].includes(state.interfaceState))return state
+  let clear=false
+  while(Date.now()<until){
+    await sleep(Math.min(1500,Math.max(0,until-Date.now())))
+    const next=await probe()
+    if(next.interfaceState==='no_prompt_detected'){
+      if(clear)return next
+      clear=true
+    }else{
+      if(next.interfaceState!=='busy' && (next.interfaceState!=='retry' || state.interfaceState!=='retry'))return next
+      state=next
+      clear=false
+    }
+  }
+  return clear?{...state,clearPending:true}:state
+}
 // Recovery is strictly before submission. Never use a missing receipt to justify a retry.
 export async function withFocus(acquire,submit,active,notify){
   for(let attempt=1;attempt<=2;attempt++){
@@ -76,13 +110,12 @@ export class Windows {
     this.connected=code===0
     return {resident:this.connected,code}
   }
-  async inspectStatus(){
-    const s=await this.status()
-    if(s.resident){
-      const c=await command('probe')
-      s.interfaceState=({0:'no_prompt_detected',20:'busy',31:'usage_prompt',32:'continue',33:'retry',34:'unreadable'})[c]??'unknown'
-    }
-    return s
+  async inspectStatus(seconds=0){
+    return waitForClear(async()=>{
+      const s=await this.status()
+      if(s.resident)Object.assign(s,describeProbe(await command('probe')))
+      return s
+    },seconds)
   }
   async end(){
     const code=await command('stop')
@@ -119,8 +152,9 @@ export class Windows {
       if(!active() || !sent)return
       const code=await inspect('probe')
       if(!active())return
-      if([0,20,31,32,33,34].includes(code))notify('prompt',code)
-      if(active())timer=setTimeout(watch,6000)
+      const prompt=promptInfo(code)
+      notify('prompt',prompt || [0,20].includes(code)?code:34)
+      if(active())timer=setTimeout(watch,prompt?1500:6000)
     }
     const deliver=code=>{
       if(!open)return

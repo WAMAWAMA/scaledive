@@ -112,6 +112,92 @@ test('file only completes after matching marker and stable contents',async t=>{
  assert.equal(fs.existsSync(path),true)
  assert.ok(fs.statSync(rec.file).size<2048)
 })
+test('file receipt keeps timings and caveats after the header, only once stable',async t=>{
+ const {b,adapter,dir}=setup(t)
+ t.mock.timers.enable({apis:['setTimeout','setInterval']})
+ t.after(()=>b.end())
+ const {id,receiptFile}=b.start({goal:'连续测试并记录每次耗时'})
+ adapter.notify('sent')
+ const header='OK|连续三次打开记事本|均未见授权提示'
+ const times='耗时约为第1次2.5秒，第2次2.1秒，第3次2.3秒'
+ const note='同一会话，未分别重启'
+ fs.writeFileSync(receiptFile,[header,times].join('\r\n'))
+ t.mock.timers.tick(1050)
+ assert.equal(b.read(id).status,'waiting')
+ const raw=[header,times,'',note,'END'].join('\r\n')
+ fs.writeFileSync(receiptFile,raw)
+ t.mock.timers.tick(350)
+ assert.equal(b.read(id).status,'waiting')
+ t.mock.timers.tick(350)
+ const rec=await b.wait(id,0)
+ assert.equal(rec.status,'reported')
+ assert.equal(rec.steps,'连续三次打开记事本')
+ assert.equal(rec.result,['均未见授权提示',times,note].join('\n'))
+ assert.equal(rec.verified,false)
+ assert.equal(fs.readFileSync(receiptFile,'utf8'),raw)
+ assert.equal(fs.existsSync(join(dir,'active.lock')),false)
+})
+test('UTF-16LE file notes are redacted and cannot override STOP',t=>{
+ const {b,adapter}=setup(t)
+ t.mock.timers.enable({apis:['setTimeout','setInterval']})
+ t.after(()=>b.end())
+ const {id,receiptFile}=b.start({goal:'测试'})
+ adapter.notify('sent')
+ fs.writeFileSync(receiptFile,'\ufeffSTOP｜已打开｜等待确认\n用时 3 秒\ntoken=abc123\nEND '+id,'utf16le')
+ t.mock.timers.tick(700)
+ const rec=b.read(id)
+ assert.equal(rec.status,'blocked')
+ assert.equal(rec.result,'等待确认\n用时 3 秒\n[已隐藏]')
+ assert.doesNotMatch(fs.readFileSync(rec.file,'utf8'),/abc123/)
+})
+test('a credential split across receipt lines stays out of MCP and JSON',t=>{
+ const {b,adapter}=setup(t)
+ t.mock.timers.enable({apis:['setTimeout','setInterval']})
+ t.after(()=>b.end())
+ for(const body of ['OK|检查|正常\ntoken:', 'STOP｜检查｜密码：', 'STOP|检查|等待\nBearer', 'OK|检查|正常\nAPI_KEY=']){
+  const {id,receiptFile}=b.start({goal:'测试'})
+  adapter.notify('sent')
+  const raw=body+'\r\nTEST_ONLY_CANARY\r\n耗时 2 秒\r\nEND'
+  fs.writeFileSync(receiptFile,raw)
+  t.mock.timers.tick(700)
+  const rec=b.read(id)
+  assert.equal(rec.status,body.startsWith('OK')?'reported':'blocked')
+  assert.match(rec.result,/\[已隐藏\]\n耗时 2 秒$/)
+  assert.doesNotMatch(JSON.stringify(rec),/TEST_ONLY_CANARY/)
+  assert.doesNotMatch(fs.readFileSync(rec.file,'utf8'),/TEST_ONLY_CANARY/)
+  assert.equal(fs.readFileSync(receiptFile,'utf8'),raw)
+ }
+})
+test('complete malformed receipts fail promptly without reinterpreting notes as a header',t=>{
+ const {b,adapter}=setup(t)
+ t.mock.timers.enable({apis:['setTimeout','setInterval']})
+ t.after(()=>b.end())
+ for(const body of ['','说明\nOK|a|b','OK|a|\nb','OK|a|b\nSTOP｜x｜y','STOP|a|b\nEND\nmore']){
+  const {id,receiptFile}=b.start({goal:'测试'})
+  adapter.notify('sent')
+  fs.writeFileSync(receiptFile,body+'\nEND')
+  t.mock.timers.tick(700)
+  assert.equal(b.read(id).status,'invalid_receipt',body)
+ }
+})
+test('file notes respect the raw byte limit and the packed record limit',t=>{
+ const {b,adapter}=setup(t)
+ t.mock.timers.enable({apis:['setTimeout','setInterval']})
+ t.after(()=>b.end())
+ const {id,receiptFile}=b.start({goal:'测试'})
+ adapter.notify('sent')
+ const body='OK|a|b\n'.padEnd(2044,'x')
+ fs.writeFileSync(receiptFile,body+'x\nEND')
+ t.mock.timers.tick(700)
+ assert.equal(b.read(id).status,'waiting')
+ fs.writeFileSync(receiptFile,body+'\nEND')
+ t.mock.timers.tick(700)
+ const rec=b.read(id)
+ assert.equal(rec.status,'reported')
+ assert.equal(rec.truncated,true)
+ assert.ok(fs.statSync(rec.file).size<=2048)
+ assert.equal(fs.statSync(receiptFile).size,2048)
+})
 test('matching Codex return consumed once',async t=>{
  const {b,adapter}=setup(t)
  const {returnId,marker}=b.prepare()
@@ -211,7 +297,50 @@ test('thread path is resolved without directory enumeration',t=>{
   assert.equal(threadFolder(id,dir),path)
   assert.equal(fs.readdirSync.mock.callCount(),0)
 })
-import {withFocus,guardedDispatch} from '../plugins/scaledive/windows.mjs'
+import {withFocus,guardedDispatch,describeProbe,waitForClear} from '../plugins/scaledive/windows.mjs'
+test('input detection failures preserve retry semantics and distinguish an available Stop',t=>{
+ const {b,adapter}=setup(t)
+ for(const code of [33,35,36]){
+  const state=describeProbe(code)
+  assert.equal(state.interfaceState,'retry')
+  assert.equal(state.prompt.code,33)
+  assert.equal(state.prompt.action,'await_user')
+  const {id}=b.start({goal:'check'})
+  adapter.notify('dispatch_failed',code)
+  const rec=b.read(id)
+  assert.equal(rec.code,33)
+  assert.equal(rec.status,'dispatch_failed')
+  assert.equal(rec.issue,code===33?undefined:'input_not_detected')
+  assert.equal(rec.stopAvailable,code===33?undefined:code===36)
+  assert.equal(rec.sentAt,undefined)
+ }
+})
+test('read-only readiness waits out transient busy states and stops on other prompts',async()=>{
+ const sequence=async (...codes)=>waitForClear(async()=>describeProbe(codes.shift()??assert.fail('extra probe')),10,async()=>{})
+ assert.equal((await sequence(36,0,20,0,0)).interfaceState,'no_prompt_detected')
+ for(const code of [31,32,34,18])assert.deepEqual(await sequence(33,0,code),describeProbe(code))
+ assert.equal((await sequence(20,36)).prompt.code,33)
+ await assert.rejects(waitForClear(()=>assert.fail(),46))
+})
+test('a cleared input prompt wakes the original waiter and never completes or resends the job',async t=>{
+ const {b,adapter}=setup(t)
+ t.after(()=>b.end())
+ const {id}=b.start({goal:'check'})
+ adapter.notify('sent')
+ adapter.notify('prompt',36)
+ assert.equal(b.read(id).prompt.stopAvailable,true)
+ const pending=b.wait(id,2)
+ adapter.notify('prompt',34)
+ assert.equal(b.read(id).prompt.issue,'input_not_detected')
+ adapter.notify('prompt',0)
+ const cleared=await pending
+ assert.equal(cleared.prompt,undefined)
+ assert.ok(cleared.promptClearedAt)
+ assert.equal(cleared.status,'waiting')
+ assert.equal(cleared.delivery,'sent')
+ adapter.notify('file','OK|a|b')
+ assert.equal(b.read(id).status,'reported')
+})
 test('held keys before editing and missing editor both recover without duplicate delivery',async()=>{
  let checks=[25,0,0,0,0],codes=[12,0],events=[]
  const r=await guardedDispatch(()=>checks.shift(),()=>1,()=>codes.shift(),()=>true,(k,v)=>{if(k==='retry')events.push(v.code)},async()=>{})
@@ -220,7 +349,7 @@ test('held keys before editing and missing editor both recover without duplicate
  assert.equal(codes.length,0)
 })
 test('quota, confirmation, retry buttons and busy app block input before or after focus',async()=>{
- for(const code of [20,31,32,33,18])for(const checks of [[code],[0,code]]){
+ for(const code of [20,31,32,33,35,36,18])for(const checks of [[code],[0,code]]){
   assert.equal(await guardedDispatch(()=>checks.shift(),()=>1,()=>assert.fail(),()=>true,()=>{},async()=>{}),code)
  }
 })
@@ -230,11 +359,21 @@ test('only a missing editor requests a fresh composer on next acquisition',async
  assert.deepEqual(actions,[undefined,'reopen',undefined])
 })
 test('a successful or uncertain send, draft failure and held key after typing never auto-resubmit',async()=>{
- for(const code of [0,14,15,16,18,20,23,24,25,26]){
+ for(const code of [0,14,15,16,17,18,20,23,24,25,26]){
   let calls=0
   assert.equal(await guardedDispatch(()=>0,()=>1,()=>{calls++;return code},()=>true,()=>{},async()=>{}),code)
   assert.equal(calls,1)
  }
+})
+test('access denial explains session consent without assuming authorization',t=>{
+ const {b,adapter}=setup(t)
+ const {id}=b.start({goal:'测试'})
+ adapter.notify('dispatch_failed',17)
+ const rec=b.read(id)
+ assert.equal(rec.mode,'auto')
+ assert.match(rec.reason,/权限不足.*明确授权.*mode=session.*UAC/)
+ assert.equal(rec.sentAt,undefined)
+ assert.throws(()=>b.start({goal:'测试',resumeId:id}))
 })
 test('preflight has a bounded retry budget and cancellation wins',async()=>{
  let checks=0,open=true

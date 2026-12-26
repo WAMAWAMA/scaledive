@@ -18,6 +18,8 @@ internal static class Dispatch {
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
+    [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token,int kind,IntPtr buffer,int size,out int used);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
     static extern int GetPackageFamilyName(IntPtr h, ref int len, StringBuilder name);
 
@@ -36,6 +38,31 @@ internal static class Dispatch {
             int n=256;
             return GetPackageFamilyName(h,ref n,s)==0 && s.ToString()=="OpenAI.Codex_2p2nqsd0c76g0";
         } finally { CloseHandle(h); }
+    }
+    // A lower-integrity UIA client may see only the WinUI host panes.
+    // Query the mandatory label only. An unavailable label is not evidence of denial.
+    static int Integrity(int id) {
+        const int TokenIntegrityLevel=25, TokenQuery=8, ProcessQueryLimitedInformation=4096;
+        IntPtr process=OpenProcess(ProcessQueryLimitedInformation,false,id);
+        if(process==IntPtr.Zero)return -1;
+        IntPtr token=IntPtr.Zero,buffer=IntPtr.Zero;
+        try {
+            if(!OpenProcessToken(process,TokenQuery,out token))return -1;
+            int size=2*IntPtr.Size+SecurityIdentifier.MaxBinaryLength,used;
+            buffer=Marshal.AllocHGlobal(size);
+            if(!GetTokenInformation(token,TokenIntegrityLevel,buffer,size,out used))return -1;
+            var label=new SecurityIdentifier(Marshal.ReadIntPtr(buffer)).Value;
+            int level;
+            return label.StartsWith("S-1-16-",StringComparison.Ordinal) &&
+                int.TryParse(label.Substring(7),out level) ? level : -1;
+        } finally {
+            if(buffer!=IntPtr.Zero)Marshal.FreeHGlobal(buffer);
+            if(token!=IntPtr.Zero)CloseHandle(token);
+            CloseHandle(process);
+        }
+    }
+    static bool LowerIntegrity(int caller,int target) {
+        return caller>=0 && target>caller;
     }
     static AutomationElement Find(AutomationElement window,string name) {
         return window.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.AutomationIdProperty,name));
@@ -123,7 +150,7 @@ internal static class Dispatch {
             if(!IsSkydive(Foreground()))open();
             int id=0;
             AutomationElement e=null;
-            bool seen=false;
+            bool seen=false,denied=false;
             for(int i=0;i<90 && e==null;i++) {
                 Thread.Sleep(150);
                 if(owner.HasExited || DateTime.UtcNow>=limit)return 11;
@@ -133,12 +160,17 @@ internal static class Dispatch {
                     continue;
                 }
                 if(IsSkydive(id)) {
-                    seen=true;
                     try { e=Editor(id); } catch(ElementNotAvailableException) { }
+                    if(!seen && e==null && LowerIntegrity(Integrity(Process.GetCurrentProcess().Id),Integrity(id))){
+                        denied=true;
+                        break;
+                    }
+                    seen=true;
                 }
             }
             int prompt=Signals.Inspect(IsSkydive);
             if(prompt!=0 && prompt!=34)return prompt;
+            if(denied)return 17;
             if(e==null) return seen?12:13;
             var window=AutomationElement.FromHandle(GetForegroundWindow());
             if(window==null || window.Current.ProcessId!=id || Busy(window)) return 20;
@@ -161,7 +193,7 @@ internal static class Dispatch {
                 string line=Console.ReadLine();
                 return Send(line,()=>{Console.WriteLine("open");Console.Out.Flush();});
             }
-            if(args.Length!=2 || !System.Text.RegularExpressions.Regex.IsMatch(args[0],@"^scaledive-[a-f0-9]{32}$"))return 11;
+            if((args.Length!=2 && args.Length!=3) || !System.Text.RegularExpressions.Regex.IsMatch(args[0],@"^scaledive-[a-f0-9]{32}$"))return 11;
 
             using(var pipe=new NamedPipeClientStream(".",args[0],PipeDirection.InOut,PipeOptions.None,TokenImpersonationLevel.Identification)) {
                 pipe.Connect(5000);
@@ -171,6 +203,7 @@ internal static class Dispatch {
                 if(host.ProcessName!="Receipt" || Path.GetDirectoryName(host.MainModule.FileName)!=AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\'))return 11;
                 using(var reader=new StreamReader(pipe,Encoding.ASCII))
                 using(var writer=new StreamWriter(pipe,Encoding.ASCII){AutoFlush=true}){
+                    if(args.Length==3)writer.WriteLine(Signals.StopStalled(IsSkydive,args[2]));
                     writer.WriteLine("ready");
                     while(!host.HasExited){
                         string line=reader.ReadLine();

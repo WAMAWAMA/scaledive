@@ -1,6 +1,6 @@
 {
   "name": "scaledive",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "license": "0BSD",
   "description": "保留任务原话，只追加一句日志要求，等待本次对话的回执。",
   "skills": "./skills/",

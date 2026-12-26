@@ -50,8 +50,8 @@ export function inbox(id,dir){
       const lines=text.trim().split(/\r?\n/).map(line=>line.trim()).filter(Boolean)
       const marker=lines.pop()
       if(marker!=='END' && marker!=='END '+id)return
-      if(lines.length!==1)return
-      return {line:lines[0],stamp:stat.ino+'-'+stat.mtimeMs+'-'+text}
+      // A matching footer completes the file, even when its body is malformed.
+      return {body:lines.join('\n'),stamp:stat.ino+'-'+stat.mtimeMs+'-'+text}
     }finally{fs.closeSync(fd)}
   }
   function sample(accept){
@@ -62,7 +62,7 @@ export function inbox(id,dir){
     previous=current?.stamp
     if(!stable)return
     stop()
-    accept(current.line)
+    accept(current.body)
   }
   return {file,stop,listen(accept){timer=setInterval(()=>sample(accept),350)}}
 }

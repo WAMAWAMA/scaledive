@@ -2,12 +2,13 @@ import {randomBytes,createHash} from 'node:crypto'
 import {join} from 'node:path'
 import {homedir} from 'node:os'
 import fs from 'node:fs'
-import {Windows} from './windows.mjs'
+import {Windows,promptInfo} from './windows.mjs'
 import {inbox,threadFolder} from './file-return.mjs'
 
 export const logDir=join(process.env.LOCALAPPDATA||homedir(),'scaledive','receipts')
 const privateData=/(?:\b(?:Bearer|Basic)\s+\S+|\b(?:sk-|ghp_|github_pat_)[\w-]{8,}|(?:password|secret|token|api[_-]?key|cookie|密码|口令|验证码|密钥)\s*[:=：]?\s*[^\s|，。]+|https?:\/\/[^\s|]+[?#][^\s|]*)/gi
-const clean=s=>s.replace(privateData,'[已隐藏]').replace(/[\p{C}]/gu,'').trim()
+const redact=s=>s.replace(privateData,'[已隐藏]')
+const clean=s=>redact(s).replace(/[\p{C}]/gu,'').trim()
 function field(value,max){
   if(typeof value!=='string' || value.length>max || /[\r\n]/.test(value) || clean(value)!==value.trim())
     throw Error('请缩短单行描述并移除凭证、带参数的网址或控制字符。')
@@ -27,10 +28,24 @@ export function instruction({goal,scope='',accept='',returnId},id,box){
     '完成或遇阻后，在右下角 scaledive '+id+
     ' 的输入框填一行 OK|关键步骤|结果及依据 或 STOP|已做|阻碍（100字内，勿含敏感信息），按回车回传，立即结束任务。'].filter(Boolean).join('。')
 }
-export function parseReceipt(raw){
+function parseHeader(raw){
   const match=/^(OK|STOP)\s*[|｜]([^|｜]+)[|｜](.+)$/i.exec(raw)
   if(!match || !clean(match[2]) || !clean(match[3]) || raw.length>320) throw Error('回执格式无效')
-  return {status:match[1].toUpperCase()==='OK'?'reported':'blocked',steps:clean(match[2]),result:clean(match[3]),source:'local_window',verified:false}
+  return {status:match[1].toUpperCase()==='OK'?'reported':'blocked',steps:clean(match[2]),result:match[3],verified:false}
+}
+export function parseReceipt(raw){
+  const fields=parseHeader(raw)
+  return {...fields,result:clean(fields.result),source:'local_window'}
+}
+function parseFileReceipt(body){
+  const [header,...notes]=body.split('\n')
+  const fields=parseHeader(header)
+  // Only the header determines status. Reject concatenated or conflicting reports.
+  if(notes.some(line=>/^(?:(?:OK|STOP)\s*[|｜]|END(?: [a-f0-9]{12})?$)/i.test(line)))
+    throw Error('文件包含多个回执或结束标记')
+  // A label may end the header or a note with its value on the next line.
+  const result=redact([fields.result,...notes].join('\n')).split('\n').map(clean).filter(Boolean).join('\n')
+  return {...fields,result,source:'task_file'}
 }
 export function pack(record){
   const r={...record}
@@ -47,7 +62,7 @@ const reasons={
   32:'Skydive 等待确认继续',33:'Skydive 显示重试按钮，尚未确认执行结果',
   34:'Skydive 未提供可读取的控件，暂时无法辨认提示',
   11:'已过期或任务无效',12:'无法识别输入框',13:'没有取得前台焦点',14:'输入框已有草稿',
-  15:'填写后未提交',16:'提交状态不明，请勿重发',17:'Windows 拒绝访问输入框',
+  15:'填写后未提交',16:'提交状态不明，请勿重发',17:'Skydive 输入框访问权限不足。经用户明确授权后可用 mode=session 启动常驻助手，并由本人确认 Windows UAC',
   23:'编辑框未能恢复焦点',24:'草稿内容未匹配，未提交',25:'按键状态未恢复，未提交',26:'Windows 未接收回车',
   18:'辅助功能接口不可用',19:'未取得授权或程序未启动',20:'Skydive 正忙或窗口已更改',21:'未连接常驻助手'
 }
@@ -155,13 +170,16 @@ export class Bridge {
         if(rec.delivery!=='sent')return
         if(value===34){rec.monitor='unreadable';return}
         delete rec.monitor
-        const code=[31,32,33].includes(value)?value:undefined
-        if(code===rec.prompt?.code)return
-        if(code){
-          rec.prompt={code,reason:reasons[code],action:'await_user'}
-          alert()
-          this.active.alert=new Promise(r=>{alert=r})
-        }else delete rec.prompt
+        const info=promptInfo(value)
+        if(info?.code===rec.prompt?.code && info?.stopAvailable===rec.prompt?.stopAvailable)return
+        if(info){
+          rec.prompt={reason:reasons[info.code],...info,action:'await_user',since:new Date().toISOString()}
+        }else{
+          delete rec.prompt
+          rec.promptClearedAt=new Date().toISOString()
+        }
+        alert()
+        this.active.alert=new Promise(r=>{alert=r})
         try{save()}catch{rec.storageError=true}
         return
       }
@@ -171,18 +189,22 @@ export class Bridge {
         rec.sentAt=new Date().toISOString()
         dispatched()
         if(channel==='verbatim'){finish({status:'submitted',verified:false});return}
-        box?.listen(line=>notify('file',line))
+        box?.listen(body=>notify('file',body))
         try{save()}catch{rec.storageError=true}
       }else if(key==='receipt'||key==='file'){
         if(direct || rec.delivery!=='sent' || Boolean(box)!==(key==='file'))return
         delete rec.prompt
-        try{finish({...parseReceipt(value),source:box?'task_file':'local_window'})}catch{finish({status:'invalid_receipt'})}
+        let fields
+        try{fields=box?parseFileReceipt(value):parseReceipt(value)}
+        catch{fields={status:'invalid_receipt'}}
+        finish(fields)
       }else if(key==='dispatch_failed'){
         if(box && (resume || [15,23,25,26].includes(value))){
           rec.draftHash=fingerprint()
           rec.draftSince=draftSince??new Date().toISOString()
         }
-        finish({status:key,delivery:value===16?'unknown':'unconfirmed',code:value,reason:reasons[value]||reasons[16]})
+        const info=promptInfo(value)
+        finish({status:key,delivery:value===16?'unknown':'unconfirmed',code:value,reason:reasons[info?.code??value]||reasons[16],...info})
       }else if(['timeout','cancelled','launch_failed','window_closed'].includes(key))finish({status:key})
     }
     try{

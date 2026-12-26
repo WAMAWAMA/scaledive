@@ -65,13 +65,14 @@ OK|打开计算器并计算 37 × 19|703
 END
 ```
 
-遇到阻碍时，首行改为 `STOP|已经做了什么|卡在哪里`，末行仍写 `END`。[回执读取器](./plugins/scaledive/file-return.mjs)仅检查本次任务指定的文件，连续两次读到稳定内容后才接收，上限 2,048 字节。它不会去翻你的业务文件夹猜测任务有没有完成。
+遇到阻碍时，首行改为 `STOP|已经做了什么|卡在哪里`，末行仍写 `END`。首行和末行之间可以分行记录每次耗时或补充说明。[回执读取器](./plugins/scaledive/file-return.mjs)仅检查本次任务指定的文件，连续两次读到稳定内容后才接收，上限 2,048 字节。它不会去翻你的业务文件夹猜测任务有没有完成。
 
 | 状态 | 这时能确定什么 |
 | --- | --- |
 | `waiting` | 继续等待同一个编号。即使指令已经发出，任务也可能仍在进行。 |
 | `reported` | Skydive 已回报完成，产物还没有独立验收。 |
 | `blocked` | Skydive 回报了已经做过的操作和阻碍。 |
+| `invalid_receipt` | 日志已结束，但首行无效或出现多份回执。请查看原始日志。 |
 | `timeout` | 等待期内没收到完整回执。再次提交前先确认 Skydive 的实际状态。 |
 
 **遇到额度、Continue 或 Retry 提示，由你决定是否继续。** 提交前遇到焦点或按键问题，插件可以自动重试。它不会替你点确认，也不会因为缺少回执就再发一遍任务。
@@ -118,4 +119,4 @@ node --test test/bridge.test.mjs
 
 ---
 
-<p align="center"><img src="./plugins/scaledive/assets/scaledive.png" alt="" width="34"><br><strong>scaledive</strong> · Windows x64 · 本地 MCP 插件 · v0.6.3 · <a href="./LICENSE">0BSD</a></p>
+<p align="center"><img src="./plugins/scaledive/assets/scaledive.png" alt="" width="34"><br><strong>scaledive</strong> · Windows x64 · 本地 MCP 插件 · v0.6.4 · <a href="./LICENSE">0BSD</a></p>

@@ -65,13 +65,14 @@ OK|Calculated 37 × 19 in Calculator|703
 END
 ```
 
-If a step fails, Skydive can return `STOP|What it tried|What blocked it` followed by `END`. The [reader](./plugins/scaledive/file-return.mjs) checks the same file twice for stable content and accepts at most 2,048 bytes. It never scans your folders to infer success.
+If a step fails, Skydive can return `STOP|What it tried|What blocked it` followed by `END`. Timings and other notes can go on separate lines between the header and `END`. The [reader](./plugins/scaledive/file-return.mjs) checks the same file twice for stable content and accepts at most 2,048 bytes. It never scans your folders to infer success.
 
 | Status | What Codex knows |
 | --- | --- |
 | `waiting` | Keep waiting on this task ID. A sent request can still be unfinished. |
 | `reported` | Skydive reported success. The output hasn't been independently verified. |
 | `blocked` | Skydive explained where it stopped. |
+| `invalid_receipt` | The file has a closing marker but an invalid header or multiple reports. Check the original log. |
 | `timeout` | No complete receipt arrived in time. Check Skydive before trying again. |
 
 **If you see Continue, Retry or a usage prompt**, decide in Skydive. The plugin can retry focus or keyboard problems before submission. It never clicks through those prompts or resends a task because a receipt is missing.
@@ -118,4 +119,4 @@ The project comes without warranty. Third-party software, services and trademark
 
 ---
 
-<p align="center"><img src="./plugins/scaledive/assets/scaledive.png" alt="" width="34"><br><strong>scaledive</strong> · Windows x64 · Local MCP plugin · v0.6.3 · <a href="./LICENSE">0BSD</a></p>
+<p align="center"><img src="./plugins/scaledive/assets/scaledive.png" alt="" width="34"><br><strong>scaledive</strong> · Windows x64 · Local MCP plugin · v0.6.4 · <a href="./LICENSE">0BSD</a></p>

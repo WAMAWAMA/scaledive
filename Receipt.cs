@@ -73,6 +73,10 @@ internal sealed class Receipt : Form {
     [STAThread] static int Main(string[] args) {
         try {
             if(args.Length==1 && args[0]=="session")return Session.Host();
+            if(args.Length==3 && args[0]=="session" && args[1]=="--stop-stalled"){
+                if(!System.Text.RegularExpressions.Regex.IsMatch(args[2],@"\A[0-9]{1,10}:[0-9]{1,10}:[0-9]{1,10}\z"))return 11;
+                return Session.Host(args[2]);
+            }
             if(args.Length==1 && args[0]!="open")return Session.Client(args[0]);
             if(args.Length==1 && args[0]=="open"){Session.OpenSky();return 0;}
             if(args.Length!=2)return 1;
