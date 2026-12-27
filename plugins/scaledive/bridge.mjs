@@ -3,10 +3,10 @@ import {join} from 'node:path'
 import {homedir} from 'node:os'
 import fs from 'node:fs'
 import {Windows,promptInfo} from './windows.mjs'
-import {inbox,threadFolder} from './file-return.mjs'
+import {inbox,threadFolder,maxLogBytes} from './file-return.mjs'
 
 export const logDir=join(process.env.LOCALAPPDATA||homedir(),'scaledive','receipts')
-const privateData=/(?:\b(?:Bearer|Basic)\s+\S+|\b(?:sk-|ghp_|github_pat_)[\w-]{8,}|(?:password|secret|token|api[_-]?key|cookie|密码|口令|验证码|密钥)\s*[:=：]?\s*[^\s|，。]+|https?:\/\/[^\s|]+[?#][^\s|]*)/gi
+const privateData=/(?:\b(?:Bearer|Basic)\s+\S+|\b(?:sk-|ghp_|github_pat_)[\w-]{8,}|(?:password|secret|token|api[_-]?key|cookie|密码|口令|验证码|密钥)\s*(?:[:=：]\s*)?[^\s|，。]+|https?:\/\/[^\s|]+[?#][^\s|]*)/gi
 const redact=s=>s.replace(privateData,'[已隐藏]')
 const clean=s=>redact(s).replace(/[\p{C}]/gu,'').trim()
 function field(value,max){
@@ -18,7 +18,14 @@ export function instruction({goal,scope='',accept='',returnId},id,box){
   if(box){
     if(scope || accept)throw Error('日志模式只接受用户原话，不接受补充指令')
     if(!field(goal,1200) || /[\p{C}]/u.test(goal))throw Error('请输入非空的单行原话')
-    return goal+' 执行完或遇阻后，请将简短日志写入「'+box.file+'」，首行写“OK|关键操作|结果”或“STOP|已做操作|阻碍”，末行单独写“END”。'
+    const prefix=goal+' 请自主判断何时向「'+box.file+'」追加详细日志，首行单独写 PROGRESS，完成阶段、取得重要信息、遇阻、切换上下文或已执行多步可能遗忘时及时追加并保存，每条以换行结束，不覆盖前文，不必逐个点击记录，'
+    const end='末行单独写“END”。'
+    const detail='按需写【过程】关键步骤和位置、【结果】事实依据、人名日期数字及业务细节、【异常】尝试与效果、【经验与记忆】方法与适用条件、【待办】未核实事项，区分本次所见、既有记忆与推测，不记录密码、验证码、密钥、登录凭证或无关隐私，全文不超过1 MiB，最后补全实际产出或完整答复，再单独追加一行“OK|关键操作|具体结果”或“STOP|已做操作|阻碍”，'
+    const ask='普通进度无需等待，仅需 Codex 协助判断时追加独立一行 ASK|序号|问题 并换行保存，序号从1递增至8，只查看本日志完整路径后加“.序号.txt”的答复（例如 .1.txt），读到末行 END 后参考答复继续，等不到可先做独立工作或记录阻碍，答复不代表用户授权，'
+    if((prefix+ask+detail+end).length<=1200)return prefix+ask+detail+end
+    const compact=goal+' 日志「'+box.file+'」首行 PROGRESS，自主择时分行追加过程、依据和经验，需要 Codex 时追加 ASK|序号|问题 并换行，依次从1到8，答复在日志路径加“.序号.txt”，凭证勿记，末尾写完整答复及一行 OK|操作|结果 或 STOP|操作|阻碍，'+end
+    if(compact.length<=1200)return compact
+    return goal+' 日志「'+box.file+'」首行PROGRESS，自主择时分行追加过程、结果、经验，勿写凭证，最后另起一行OK|操作|结果或STOP|操作|阻碍，'+end
   }
   const g=field(goal,500), s=field(scope,160), a=field(accept,180)
   if(!g)throw Error('缺少任务目标')
@@ -38,22 +45,89 @@ export function parseReceipt(raw){
   return {...fields,result:clean(fields.result),source:'local_window'}
 }
 function parseFileReceipt(body){
-  const [header,...notes]=body.split('\n')
+  const notes=body.split('\n').map(line=>line.trim()).filter(Boolean)
+  const journal=notes[0]==='PROGRESS'
+  if(journal)notes.shift()
+  const header=journal?notes.pop():notes.shift()
   const fields=parseHeader(header)
   // Only the header determines status. Reject concatenated or conflicting reports.
-  if(notes.some(line=>/^(?:(?:OK|STOP)\s*[|｜]|END(?: [a-f0-9]{12})?$)/i.test(line)))
+  if(notes.some(line=>/^(?:(?:OK|STOP)\s*[|｜]|PROGRESS$|END(?: [a-f0-9]{12})?$)/i.test(line)))
     throw Error('文件包含多个回执或结束标记')
   // A label may end the header or a note with its value on the next line.
   const result=redact([fields.result,...notes].join('\n')).split('\n').map(clean).filter(Boolean).join('\n')
-  return {...fields,result,source:'task_file'}
+  const summaryOnly=!notes.length && /^(?:已|已经)?(?:完成|汇总|总结|整理|查看|处理)(?:了|完毕|完成|重点|结果|报告|总结|汇总|、|及|和|节点|待核实事项|相关信息|[。，！\s])*$/u.test(result)
+  return {...fields,result,source:'task_file',...(summaryOnly?{detailWarning:'仅有完成说明，缺少具体事实，请勿据此推断汇报内容'}:{})}
+}
+// Only the bridge writes this view. Roles come from the channel, never the text.
+export function chatPrefix(author,time){
+  const date=new Date(time)
+  const pad=n=>String(n).padStart(2,'0')
+  const day=[date.getFullYear(),pad(date.getMonth()+1),pad(date.getDate())].join('/')
+  const clock=[date.getHours(),date.getMinutes(),date.getSeconds()].map(pad).join(':')
+  return (author==='Codex'?'🔵 codex':'🔴 skydive')+' '+day+' '+clock+'  '
+}
+function transcript(rec,path){
+  let fd,seen='',failed=false
+  function close(){
+    if(fd!==undefined){
+      try{fs.closeSync(fd)}catch{rec.transcriptError=true}
+      fd=undefined
+    }
+  }
+  function write(author,message,time){
+    if(!message || failed)return
+    try{
+      if(fd===undefined){
+        fd=fs.openSync(path,'wx',0o600)
+        rec.transcriptFile=path
+      }
+      const prefix=chatPrefix(author,time)
+      const lines=message.split(/[\r\n\u2028\u2029]+/u).filter(Boolean)
+      fs.writeFileSync(fd,lines.map(line=>prefix+line+'\n').join(''))
+    }catch{
+      failed=true
+      rec.transcriptError=true
+      close()
+    }
+  }
+  function progress(body,time){
+    const current=body.replace(/(?:^|\n)(?:OK|STOP)\s*[|｜][^\n]*$/i,'')
+    if(!current || current===seen)return
+    const delta=!seen?current:current.startsWith(seen+'\n')?current.slice(seen.length+1):'【更新后的记录】'+current
+    write('Skydive',delta,time)
+    seen=current
+  }
+  function finish(fields,time){
+    if(fields.source==='task_file'){
+      const [summary,...notes]=fields.result.split('\n')
+      progress(notes.join('\n'),time)
+      write('Skydive',(fields.status==='reported'?'OK':'STOP')+'|'+fields.steps+'|'+summary,time)
+    }
+    close()
+  }
+  return {progress,finish,answer(number,text){write('Codex','答复 '+number+'｜'+text,new Date().toISOString())}}
+}
+export function pageLog(record,offset){
+  const key=record.result!==undefined?'result':'progress'
+  const value=record[key]
+  if(!value)return record
+  const size=12000
+  let start=offset??(key==='progress'?Math.max(0,value.length-size):0)
+  if(!Number.isInteger(start)||start<0||start>value.length)throw Error('无效的日志位置')
+  if(start && /[\uDC00-\uDFFF]/.test(value[start]))start--
+  let end=Math.min(value.length,start+size)
+  if(end<value.length && /[\uDC00-\uDFFF]/.test(value[end]))end--
+  if(!start && end===value.length)return record
+  return {...record,[key]:value.slice(start,end),logPage:{key,offset:start,total:value.length,nextOffset:end<value.length?end:null}}
 }
 export function pack(record){
   const r={...record}
-  while(Buffer.byteLength(JSON.stringify(r))>2048){
+  const limit=r.channel==='file'?maxLogBytes*4:2048
+  while(Buffer.byteLength(JSON.stringify(r))>limit){
     const k=(r.steps?.length||0)>(r.result?.length||0)?'steps':'result'
     if(!r[k])throw Error('记录超出限制')
     r.truncated=true
-    r[k]=r[k].slice(0,-16)
+    r[k]=r[k].slice(0,-Math.max(16,Math.ceil(r[k].length/8)))
   }
   return JSON.stringify(r)
 }
@@ -146,6 +220,7 @@ export class Bridge {
     this.ticket=null
     const rec={id,channel,started:new Date().toISOString(),mode:this.adapter.info()?'session':mode,status:'waiting',delivery:'opening',timeout}
     if(box)rec.receiptFile=box.file
+    const chat=box?transcript(rec,join(folder,'SD-'+id+'.chat.txt')):null
     if(resume)rec.resumed=true
     let resolve,close,alarm,dispatched,alert
     const sent=new Promise(r=>{dispatched=r})
@@ -155,12 +230,14 @@ export class Bridge {
       if(this.active?.rec!==rec)return
       clearTimeout(alarm)
       box?.stop()
+      delete rec.question
       Object.assign(rec,fields,{ended:new Date().toISOString()})
+      chat?.finish(fields,rec.ended)
       this.active=null
       try{close?.();save()}catch{rec.storageError=true}
       try{fs.rmSync(lock,{force:true})}finally{resolve(rec)}
     }
-    this.active={rec,finish,done,sent,alert:new Promise(r=>{alert=r})}
+    this.active={rec,finish,done,sent,box,chat,save,alert:new Promise(r=>{alert=r})}
     const notify=(key,value)=>{
       if(this.active?.rec!==rec)return
       if(key==='resident'){rec.mode='session';return}
@@ -189,13 +266,38 @@ export class Bridge {
         rec.sentAt=new Date().toISOString()
         dispatched()
         if(channel==='verbatim'){finish({status:'submitted',verified:false});return}
-        box?.listen(body=>notify('file',body))
+        box?.listen((body,oversize)=>{
+          if(oversize)finish({status:'invalid_receipt',reason:'日志超过 1 MiB 上限',verified:false})
+          else notify('file',body)
+        },entries=>{
+          if(this.active?.rec!==rec)return
+          const progress=redact(entries).split(/\r?\n/).map(clean).filter(Boolean).join('\n')
+          if(!progress || progress===rec.progress)return
+          rec.progress=progress
+          delete rec.question
+          const questions=progress.split('\n').filter(line=>line.startsWith('ASK|'))
+          const last=questions.at(-1)
+          const match=last && /^ASK\|([1-8])\|(.{1,1500})$/u.exec(last)
+          if(match && Number(match[1])===(rec.answers??0)+1 &&
+            questions.every((line,i)=>line.startsWith('ASK|'+(i+1)+'|'))){
+            rec.question={number:Number(match[1]),text:match[2],source:'skydive',verified:false}
+          }
+          rec.progressAt=new Date().toISOString()
+          chat.progress(progress,rec.progressAt)
+          rec.verified=false
+          try{save()}catch{rec.storageError=true}
+          alert()
+          this.active.alert=new Promise(r=>{alert=r})
+        })
         try{save()}catch{rec.storageError=true}
       }else if(key==='receipt'||key==='file'){
         if(direct || rec.delivery!=='sent' || Boolean(box)!==(key==='file'))return
         delete rec.prompt
         let fields
-        try{fields=box?parseFileReceipt(value):parseReceipt(value)}
+        try{
+          fields=box?parseFileReceipt(value):parseReceipt(value)
+          delete rec.progress
+        }
         catch{fields={status:'invalid_receipt'}}
         finish(fields)
       }else if(key==='dispatch_failed'){
@@ -214,6 +316,20 @@ export class Bridge {
       return this.read(id)
     }catch(e){finish({status:'launch_failed'});throw e}
   }
+  reply(id,number,answer){
+    const job=this.active
+    if(!job?.box || job.rec.id!==id || !job.rec.question || job.rec.question.number!==number ||
+      job.rec.prompt || job.rec.delivery!=='sent' || Date.now()>=Date.parse(job.rec.started)+job.rec.timeout*1000)
+      throw Error('没有可回答的匹配问题或当前有待用户处理的提示')
+    const text=field(answer,1600)
+    if(!text || text==='END')throw Error('答复不能为空或结束标记')
+    const replyFile=job.box.reply(number,text)
+    job.chat.answer(number,text)
+    delete job.rec.question
+    job.rec.answers=number
+    try{job.save()}catch{job.rec.storageError=true}
+    return {id,number,replyFile,status:'written',readBySkydive:'unknown'}
+  }
   read(id){
     const file=this.file(id)
     const rec=this.active?.rec.id===id?this.active.rec:JSON.parse(fs.readFileSync(file,'utf8'))
@@ -221,7 +337,7 @@ export class Bridge {
   }
   async wait(id,seconds=40,untilSent=false){
     if(!Number.isInteger(seconds)||seconds<0||seconds>50)throw Error('等待秒数应在 0–50 之间')
-    if(this.active?.rec.id===id && seconds){
+    if(this.active?.rec.id===id && seconds && !this.active.rec.question){
       let timer
       const job=this.active
       await Promise.race([job.done,job.alert,untilSent?job.sent:job.done,new Promise(r=>{timer=setTimeout(r,seconds*1000)})])

@@ -1,39 +1,35 @@
 <p align="center">
-  <img src="./docs/assets/scaledive-banner.png" alt="scaledive — on-demand desktop control for Codex" width="100%">
+  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> · <a href="#quick-start">Quick start</a> · <a href="#conversation-files">Conversation files</a> · <a href="#license">License</a>
 </p>
+
+<h1 align="center">scaledive · Codex and Skydive can talk mid-task</h1>
+
+**scaledive is a local MCP plugin for Windows.** Give Codex a task and Skydive works on the desktop. When Skydive needs a decision, it can ask Codex, read the answer and continue under the same task ID. Follow both sides in a live text transcript.
 
 <p align="center">
-  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> · <a href="#quick-start">Quick start</a> · <a href="#the-receipt">Receipt format</a> · <a href="#license">License</a>
+  <img src="./docs/assets/dialogue-en.gif" alt="Blue Codex and red Skydive exchange two questions and answers about grouping and sorting a weekly plan. The transcript fills in between them as each agent sends, saves and reads messages." width="100%"><br>
+  <sub>Illustration with sample data and fictional timing. <a href="./docs/assets/dialogue-en.gif?raw=true">Play the 16-second GIF</a> · <a href="./docs/assets/dialogue-en.png">Still image</a></sub>
 </p>
 
-<h1 align="center">What if your Skydive quota went 100× further?</h1>
+## Conversation files
 
-<p align="center">
-  <strong>Codex does the thinking. Skydive takes the mouse.</strong><br>
-  Call Skydive for the desktop steps, then bring the result back to the same Codex thread.
-</p>
+Open the `.chat.txt` file linked by **`transcriptFile`** in the task response. Each line shows the author and the local time when the plugin recorded the message. Here is a sample exchange.
 
-<p align="center"><sub>100× is a design goal. Actual quota savings have not been measured.</sub></p>
+```text
+🔴 skydive 2026/12/27 10:20:05  ASK|1|Group by owner or by task?
+🔵 codex 2026/12/27 10:20:09  答复 1｜By task. Include only open items.
+🔴 skydive 2026/12/27 10:20:14  ASK|2|Two open items. Sort by priority?
+🔵 codex 2026/12/27 10:20:17  答复 2｜Keep the original order.
+🔴 skydive 2026/12/27 10:20:19  OK|Reviewed plan|Review charts, add captions
+```
 
-<p align="center">
-  <img src="./docs/assets/word-en.gif" alt="Codex sends one request. Skydive opens Word, creates and saves a document, then returns a short local receipt." width="100%"><br>
-  <sub><a href="./docs/assets/word-en.gif?raw=true">▶ Open Word demo GIF · 11 s</a> · <a href="./docs/assets/word-en.png">Still image</a></sub>
-</p>
+The blue line confirms that Codex wrote reply 1 (`答复 1`). The follow-up question about sorting the two open items shows that Skydive acted on the reply. **Editing the transcript won't send a message.**
 
-**One real Word run took 26 seconds** from submission to receipt. Skydive reported saving a `.docx`. The animation above is an accelerated illustration with sample content. Codex did not open the document to verify it.
-
-## Where the quota goes
-
-Imagine writing a report. Codex can draft the text and review the result in chat. Only the middle step needs the Windows desktop.
-
-**scaledive** gives Codex a second way to control Windows alongside its built-in Computer Use. This local plugin hands that step to Skydive and waits for a small text file instead of watching a live screen feed.
-
-<p align="center">
-  <img src="./docs/assets/workflow-en.gif" alt="Example workflow. Codex drafts, Skydive saves in Word, and Codex resumes when the receipt arrives. Skydive is only needed in the middle." width="100%"><br>
-  <sub><a href="./docs/assets/workflow-en.gif?raw=true">▶ Open workflow GIF · 7.5 s</a> · <a href="./docs/assets/workflow-en.png">Still image</a></sub>
-</p>
-
-This timeline illustrates the handoff. The plugin doesn’t automatically close a running Skydive session. Desktop tasks can still share your screen and use quota.
+| Local file | Writer | Purpose |
+| --- | --- | --- |
+| `SD-<id>.txt` | 🔴 Skydive | Append progress, questions, evidence, lessons and the final report. |
+| `SD-<id>.txt.1.txt` | 🔵 Codex via `skydive_reply` | Answer question 1. Question 2 gets its own `.2.txt` file, up to 8 rounds per task. |
+| `SD-<id>.chat.txt` | scaledive | Combine both sides in chronological order for live reading and later review. |
 
 ## Quick start
 
@@ -49,23 +45,31 @@ The [installer](./install.ps1) compiles the Windows helpers, registers the local
 
 **Try this in a new Codex thread** with the plugin enabled and the desktop unlocked.
 
-> Use scaledive to open Windows Calculator, calculate 37 × 19 and report the result.
+> Use Skydive to calculate 37 × 19 in Windows Calculator. Log the result, then ask Codex whether to double-check it. Read the answer, follow it and report the result.
 
-Look for **703** in the receipt. If Windows blocks normal input, explicitly authorize `mode=session` in Codex and review the UAC prompt for `Dispatch.exe`. The tray helper stays available across tasks until you exit it or sign out. Right-click its icon to end the session.
+Expect **703**. Look for the question, reply and follow-up in `.chat.txt`. If `skydive_reply` is missing, check that a fresh thread lists all eight tools.
+
+If Windows blocks normal input, explicitly authorize `mode=session` and review the UAC prompt for `Dispatch.exe`. Right-click the tray icon to end the session. An upgrade to a new installation path may require fresh authorization.
 
 > [!WARNING]
-> Review the [helper](./Dispatch.cs) before granting elevated access. Close sensitive windows before sharing your screen. Keep passwords, one-time codes and private content out of prompts and receipts. Raw receipts remain on disk.
+> Desktop tasks can share your screen and consume quota. Review the [helper](./Dispatch.cs) before granting elevated access. Close sensitive windows. Logs, answers and transcripts stay on disk and may contain private data. Keep credentials and one-time codes out of them and redact files before sharing.
 
-## The receipt
+## From question to completion
 
-In the default `file` mode, scaledive keeps your wording and appends one sentence asking for a short report. Skydive writes `SD-<id>.txt` in the current thread's temporary directory. A successful calculator run might return this file.
+The default `file` mode keeps your wording and appends logging instructions. Skydive chooses when to record progress. Here is a simplified task log from the animation. Each blue reply has its own numbered file.
 
 ```text
-OK|Calculated 37 × 19 in Calculator|703
+PROGRESS
+I found four tasks in the weekly plan.
+ASK|1|Group by owner or by task?
+ASK|2|Two open items. Sort by priority?
+OK|Reviewed plan|Review charts, add captions
 END
 ```
 
-If a step fails, Skydive can return `STOP|What it tried|What blocked it` followed by `END`. Timings and other notes can go on separate lines between the header and `END`. The [reader](./plugins/scaledive/file-return.mjs) checks the same file twice for stable content and accepts at most 2,048 bytes. It never scans your folders to infer success.
+When a `question` arrives, Codex can answer within the user's authorization using the same task `id` and question `number`, then continue with `skydive_wait`. Ordinary progress needs no reply. A blocked run ends with `STOP|Action|Obstacle` followed by `END` on a new line. The [reader](./plugins/scaledive/file-return.mjs) accepts task logs up to 1 MiB and supports legacy two-line receipts.
+
+**The default deadline is 300 seconds from task start.** Questions and progress updates do not reset it. Desktop activity can continue after a timeout.
 
 | Status | What Codex knows |
 | --- | --- |
@@ -84,6 +88,7 @@ If a step fails, Skydive can return `STOP|What it tried|What blocked it` followe
 | --- | --- |
 | `skydive_status` | Check the resident helper and visible prompt state. |
 | `skydive_start` | Send one single-line goal with the current thread ID. |
+| `skydive_reply` | Write one answer to a pending question within the current task. |
 | `skydive_wait` | Read the same task or wait up to 50 seconds per call. The default overall timeout is 300 seconds. |
 | `skydive_cancel` | Stop local waiting. Use **Stop** in Skydive to interrupt desktop actions. |
 | `skydive_end` | Exit the resident helper. |
@@ -117,6 +122,8 @@ The project comes without warranty. Third-party software, services and trademark
 
 [Security and privacy](./SECURITY.md)
 
+The Codex and Skydive logos identify their respective products and are excluded from this project’s 0BSD license.
+
 ---
 
-<p align="center"><img src="./plugins/scaledive/assets/scaledive.png" alt="" width="34"><br><strong>scaledive</strong> · Windows x64 · Local MCP plugin · v0.6.4 · <a href="./LICENSE">0BSD</a></p>
+<p align="center"><img src="./plugins/scaledive/assets/scaledive.png" alt="" width="34"><br><strong>scaledive</strong> · Windows x64 · Local MCP plugin · v0.6.6 · <a href="./LICENSE">0BSD</a></p>

@@ -1,39 +1,35 @@
 <p align="center">
-  <img src="./docs/assets/scaledive-banner.png" alt="scaledive 让 Codex 按需调用 Skydive 操作桌面" width="100%">
+  <a href="./README.md">English</a> · <strong>简体中文</strong> · <a href="#快速开始">快速开始</a> · <a href="#对话文件">对话文件</a> · <a href="#开源协议">协议</a>
 </p>
+
+<h1 align="center">scaledive · 让 Codex 和 Skydive 边做边聊</h1>
+
+**scaledive 是一个 Windows 本地 MCP 插件。** 你在 Codex 里交代任务，Skydive 在桌面上执行。遇到需要判断的地方，Skydive 可以中途提问，Codex 根据你的要求回复。双方沿用同一个任务编号，你可以随时打开红蓝记录查看进展。
 
 <p align="center">
-  <a href="./README.md">English</a> · <strong>简体中文</strong> · <a href="#快速开始">快速开始</a> · <a href="#回执长什么样">回执格式</a> · <a href="#开源协议">协议</a>
+  <img src="./docs/assets/dialogue-zh.gif" alt="左侧蓝色 Codex 和右侧红色 Skydive 通过中间的对话记录完成两轮问答，分别确认汇总方式和排序。两侧显示工作、发送、保存和接收状态。" width="100%"><br>
+  <sub>双智能体协作示意，使用虚构数据和时间。<a href="./docs/assets/dialogue-zh.gif?raw=true">播放 16 秒动图</a> · <a href="./docs/assets/dialogue-zh.png">查看静态图</a></sub>
 </p>
 
-<h1 align="center">同样的额度，能让 Skydive 多干 100 倍的活吗？</h1>
+## 对话文件
 
-<p align="center">
-  <strong>Codex 动脑，Skydive 动手。</strong><br>
-  按需操作桌面，凭一张回执接着干。
-</p>
+在任务返回值里找到 **`transcriptFile`**，打开它指向的 `.chat.txt`。每行都标有作者和本地记录时间。比如动图中的两轮问答：
 
-<p align="center"><sub>100 倍是设计目标，实际能省多少额度还没有测量。</sub></p>
+```text
+🔴 skydive 2026/12/27 10:20:05  ASK|1|按负责人还是按任务汇总？
+🔵 codex 2026/12/27 10:20:09  答复 1｜按任务列出，只保留未完成项。
+🔴 skydive 2026/12/27 10:20:14  ASK|2|已筛出两项待办。需要按优先级排序吗？
+🔵 codex 2026/12/27 10:20:17  答复 2｜不用，保留原顺序。
+🔴 skydive 2026/12/27 10:20:19  OK|核对周计划|复核图表、补充图注
+```
 
-<p align="center">
-  <img src="./docs/assets/word-zh.gif" alt="Codex 派单，Skydive 打开微软 Word、制作并保存文档，最后把回执写回原对话。" width="100%"><br>
-  <sub><a href="./docs/assets/word-zh.gif?raw=true">▶ 打开 Word 演示 GIF · 11 秒</a> · <a href="./docs/assets/word-zh.png">查看静态图</a></sub>
-</p>
+蓝色一行表示 Codex 已写入答复。下一条红色消息提到“已筛出两项待办”，这才说明 Skydive 读到了答复并继续执行。**直接编辑聊天记录不会发送消息。**
 
-**一次 Word 实测，从提交到收到回执用了 26 秒。** Skydive 回报已保存 `.docx` 文件。上图用示例内容加速演示这次流程，Codex 没有另行打开文档验收。
-
-## 额度省在哪
-
-假设你要写一份简报。拟提纲、写初稿、讨论修改，Codex 在对话里就能完成。等到需要打开 Word、排版和保存时，才轮到 Skydive 操作桌面。
-
-有了 **scaledive**，除了原生 Computer Use，你还可以在 Codex 里直接调用 Skydive 操作 Windows。插件把任务交给 Skydive，然后等一份很小的文本回执。这样，写稿和讨论期间就不需要让 Skydive 一直盯着屏幕。
-
-<p align="center">
-  <img src="./docs/assets/workflow-zh.gif" alt="示意时间轴。Codex 写稿，Skydive 在 Word 里保存，Codex 收到回执后接着处理。" width="100%"><br>
-  <sub><a href="./docs/assets/workflow-zh.gif?raw=true">▶ 打开流程 GIF · 7.5 秒</a> · <a href="./docs/assets/workflow-zh.png">查看静态图</a></sub>
-</p>
-
-图中展示的是任务分工。插件不会自动关闭正在运行的 Skydive 会话，执行桌面任务仍可能共享屏幕、消耗额度。
+| 本地文件 | 谁写入 | 用途 |
+| --- | --- | --- |
+| `SD-<id>.txt` | 🔴 Skydive | 追加进展、问题、依据、经验和最终回执。 |
+| `SD-<id>.txt.1.txt` | 🔵 Codex 通过 `skydive_reply` | 回答第 1 个问题。第 2 个问题另用 `.2.txt`，每个任务最多 8 轮。 |
+| `SD-<id>.chat.txt` | scaledive | 按时间合并双方记录，便于边看边跟进或事后复盘。 |
 
 ## 快速开始
 
@@ -49,23 +45,31 @@ cd scaledive
 
 **启用插件后，打开一个新的 Codex 对话试试。** 保持桌面解锁，输入这句话。
 
-> 用 scaledive 调用 Skydive，打开 Windows 计算器，算一下 37 × 19，把结果告诉我。
+> 用 Skydive 打开 Windows 计算器，算 37 × 19。先把结果写入进度，再问 Codex 是否需要验算。收到答复后按答复继续，最后汇报结果。
 
-看看回执里有没有 **703**。如果普通权限无法输入，可以在 Codex 里明确授权使用 `mode=session`，核对 Windows 弹出的 `Dispatch.exe` 授权提示。助手常驻后，同一次登录期间可以跨任务复用。右键托盘图标即可结束授权。
+预期结果是 **703**。打开 `.chat.txt`，检查提问、答复和后续进展是否依次出现。若看不到 `skydive_reply`，请在新对话中核对是否已加载全部 8 个工具。
+
+如果普通权限无法输入，可以明确授权 `mode=session`，核对 Windows 弹出的 `Dispatch.exe` 授权提示。右键托盘图标可结束常驻授权。升级到新安装路径后可能需要重新授权。
 
 > [!WARNING]
-> 授权前请检查[常驻助手源代码](./Dispatch.cs)，共享屏幕前请收起敏感窗口。原始回执会保存在本地，请勿在指令或回执中写入密码、验证码和其他隐私信息。
+> 桌面任务可能共享屏幕并消耗额度。授权前请检查[常驻助手源代码](./Dispatch.cs)，收起敏感窗口。日志、答复和聊天记录保存在本地，可能含有业务数据。请勿写入密码或验证码，分享前先脱敏。
 
-## 回执长什么样
+## 从提问到完成
 
-默认的 `file` 模式保留你的原话，只在末尾追加一句写日志的要求。Skydive 把 `SD-<编号>.txt` 写到当前对话的临时目录。计算器任务的回执可以短到只有两行。
+默认 `file` 模式保留任务原话，并在末尾附上日志要求。Skydive 自行选择记录进度的时机。下面是动图中任务日志的简化示例，两条蓝色答复分别保存在对应的编号文件里。
 
 ```text
-OK|打开计算器并计算 37 × 19|703
+PROGRESS
+【过程】已打开周计划，共 4 项任务。
+ASK|1|按负责人还是按任务汇总？
+ASK|2|已筛出两项待办。需要按优先级排序吗？
+OK|核对周计划|复核图表、补充图注
 END
 ```
 
-遇到阻碍时，首行改为 `STOP|已经做了什么|卡在哪里`，末行仍写 `END`。首行和末行之间可以分行记录每次耗时或补充说明。[回执读取器](./plugins/scaledive/file-return.mjs)仅检查本次任务指定的文件，连续两次读到稳定内容后才接收，上限 2,048 字节。它不会去翻你的业务文件夹猜测任务有没有完成。
+Codex 收到 `question` 后，在原授权范围内用同一个任务 `id` 和问题编号 `number` 回答，再用 `skydive_wait` 继续等待。普通进展无需回复。遇阻时 Skydive 写入 `STOP|操作|阻碍`，另起一行写 `END`。[读取器](./plugins/scaledive/file-return.mjs)接受最多 1 MiB 的原始日志，兼容旧版两行回执。
+
+**默认总时限为 300 秒。** 中途提问或写入进度都不会重置计时。等待超时后，桌面操作仍可能继续。
 
 | 状态 | 这时能确定什么 |
 | --- | --- |
@@ -84,6 +88,7 @@ END
 | --- | --- |
 | `skydive_status` | 查看常驻助手连接和可见提示状态。 |
 | `skydive_start` | 传入单行任务原话和当前对话编号。 |
+| `skydive_reply` | 只回答当前任务中待处理的问题。 |
 | `skydive_wait` | 等待或读取同一任务的结果，每次最多 50 秒，默认总等待时间 300 秒。 |
 | `skydive_cancel` | 停止本地等待。要中断桌面操作，请在 Skydive 中点停止。 |
 | `skydive_end` | 退出常驻助手。 |
@@ -117,6 +122,8 @@ node --test test/bridge.test.mjs
 
 [安全与隐私说明](./SECURITY.md)
 
+演示中的 Codex 和 Skydive 标志仅用于识别对应产品，不包含在本项目的 0BSD 授权中。
+
 ---
 
-<p align="center"><img src="./plugins/scaledive/assets/scaledive.png" alt="" width="34"><br><strong>scaledive</strong> · Windows x64 · 本地 MCP 插件 · v0.6.4 · <a href="./LICENSE">0BSD</a></p>
+<p align="center"><img src="./plugins/scaledive/assets/scaledive.png" alt="" width="34"><br><strong>scaledive</strong> · Windows x64 · 本地 MCP 插件 · v0.6.6 · <a href="./LICENSE">0BSD</a></p>
